@@ -54,6 +54,9 @@ public class SaasTeamController {
     private final stirling.software.saas.procurement.service.EnterpriseEntitlementService
             enterprise;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private stirling.software.saas.sso.CompanySsoPolicy companySsoPolicy;
+
     // ========== NEW TEAM INVITATION ENDPOINTS ==========
 
     /** Invite user to team (team leader only) */
@@ -519,17 +522,24 @@ public class SaasTeamController {
     private TeamDetailsDTO toTeamDetailsDTO(Team team, boolean isLeader) {
         long memberCount = membershipRepository.countByTeamId(team.getId());
         int maxSeats = saasTeamExtensionService.getMaxSeats(team);
-        return new TeamDetailsDTO(
-                team.getId(),
-                team.getName(),
-                saasTeamExtensionService.getTeamType(team),
-                saasTeamExtensionService.isPersonal(team),
-                (int) memberCount,
-                // seatCount and maxSeats now share the same backing field on the extension.
-                maxSeats,
-                saasTeamExtensionService.getSeatsUsed(team),
-                enterprise.isActive(team.getId()) ? null : maxSeats,
-                isLeader);
+        TeamDetailsDTO result =
+                new TeamDetailsDTO(
+                        team.getId(),
+                        team.getName(),
+                        saasTeamExtensionService.getTeamType(team),
+                        saasTeamExtensionService.isPersonal(team),
+                        (int) memberCount,
+                        // seatCount and maxSeats now share the same backing field on the extension.
+                        maxSeats,
+                        saasTeamExtensionService.getSeatsUsed(team),
+                        enterprise.isActive(team.getId()) ? null : maxSeats,
+                        isLeader);
+        if (companySsoPolicy != null) {
+            var connection = companySsoPolicy.managedConnection(team.getId()).orElse(null);
+            result.setCompanySsoManaged(connection != null);
+            result.setCompanySsoRequired(connection != null && connection.required());
+        }
+        return result;
     }
 
     private InvitationDTO toInvitationDTO(TeamInvitation invitation) {
@@ -576,6 +586,8 @@ public class SaasTeamController {
         private final Boolean isLeader;
         private Boolean current;
         private Long currentUserId;
+        private boolean companySsoManaged;
+        private boolean companySsoRequired;
     }
 
     @Data
@@ -699,6 +711,10 @@ public class SaasTeamController {
 
             int maxSeats = saasTeamExtensionService.getMaxSeats(team);
             int seatsUsed = saasTeamExtensionService.getSeatsUsed(team);
+            var sso =
+                    companySsoPolicy == null
+                            ? null
+                            : companySsoPolicy.managedConnection(teamId).orElse(null);
             return ResponseEntity.ok(
                     Map.of(
                             "teamId",
@@ -713,6 +729,10 @@ public class SaasTeamController {
                             seatsUsed,
                             "availableSeats",
                             maxSeats - seatsUsed,
+                            "companySsoManaged",
+                            sso != null,
+                            "companySsoRequired",
+                            sso != null && sso.required(),
                             "isLeader",
                             isLeader,
                             "members",

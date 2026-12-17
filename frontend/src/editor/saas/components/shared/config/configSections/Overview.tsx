@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { profileIdentity } from "@editor/services/profileIdentity";
 import {
   Alert,
   Divider,
@@ -12,9 +13,11 @@ import {
 import { Avatar } from "@editor/ui/Avatar";
 import { Button as DSButton } from "@editor/ui/Button";
 import { FilePicker } from "@editor/ui/FilePicker";
+import { ToolInfoTooltip } from "@editor/components/tools/shared/ToolInfoTooltip";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@editor/auth/UseSession";
 import { useAccountIdentity } from "@editor/hooks/useAccountIdentity";
+import { useSaaSTeam } from "@editor/contexts/SaaSTeamContext";
 import {
   isUserAnonymous,
   linkEmailIdentity,
@@ -50,6 +53,7 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
   } = useAuth();
   // Same name + initials the sidebar footer draws, so the two discs agree.
   const { displayName } = useAccountIdentity();
+  const { currentTeam, loading: teamLoading } = useSaaSTeam();
 
   const PROFILE_BUCKET = "profile-pictures";
 
@@ -67,10 +71,39 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
   const [confirmEmail, setConfirmEmail] = useState("");
 
   const isAnonymous = Boolean(user && isUserAnonymous(user));
+  const companyManaged = currentTeam?.companySsoManaged === true;
+  const canDeleteAccount =
+    !!user &&
+    !isAnonymous &&
+    !teamLoading &&
+    currentTeam !== null &&
+    !companyManaged;
   const isOAuthPicture = profilePictureMetadata?.source === "oauth";
   const provider = profilePictureMetadata?.provider;
 
-  const profilePath = user ? `${user.id}/avatar` : null;
+  const [profilePath, setProfilePath] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setProfilePath(null);
+    setProfileError(null);
+    if (user)
+      void profileIdentity(user.id)
+        .then((id) => {
+          if (!cancelled) setProfilePath(`${id}/avatar`);
+        })
+        .catch(() => {
+          if (!cancelled)
+            setProfileError(
+              t(
+                "companySso.profileUnavailable",
+                "Your profile picture is temporarily unavailable. Reload settings to try again.",
+              ),
+            );
+        });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, t]);
 
   const handleProfileUpload = async (file: File | null) => {
     if (!file || !user || !profilePath) {
@@ -93,89 +126,59 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
     setCropperOpen(true);
   };
 
-  const handleCropComplete = async (croppedBlob: Blob) => {
-    if (!user || !profilePath) {
-      return;
-    }
+  const changeProfilePicture = async (picture: Blob | null) => {
+    if (!user || !profilePath) return;
 
-    // Validate cropped size (2MB limit)
-    if (croppedBlob.size > 2 * 1024 * 1024) {
+    setProfileUploading(true);
+    setProfileError(null);
+    try {
+      if (picture && picture.size > 2 * 1024 * 1024) {
+        setProfileError(
+          t(
+            "config.account.profilePicture.sizeError",
+            "Please select an image smaller than 2MB.",
+          ),
+        );
+        return;
+      }
+
+      const storage = supabase.storage.from(PROFILE_BUCKET);
+      const { error } = picture
+        ? await storage.upload(profilePath, picture, {
+            upsert: true,
+            cacheControl: "3600",
+            contentType: "image/png",
+          })
+        : await storage.remove([profilePath]);
+      if (error) throw error;
+
+      try {
+        await updateProfilePictureMetadata(user.id, {
+          source: "upload",
+          provider: null,
+        });
+        await refreshProfilePictureMetadata();
+      } finally {
+        // Storage already changed, even if the metadata write failed.
+        await refreshProfilePicture();
+      }
+    } catch {
       setProfileError(
-        t(
-          "config.account.profilePicture.sizeError",
-          "Please select an image smaller than 2MB.",
-        ),
+        picture
+          ? t(
+              "config.account.profilePicture.uploadFailed",
+              "Failed to upload profile picture",
+            )
+          : t(
+              "config.account.profilePicture.removeFailed",
+              "Failed to remove profile picture",
+            ),
       );
+    } finally {
+      setProfileUploading(false);
       setCropperOpen(false);
       setCropperFile(null);
-      return;
     }
-
-    setProfileUploading(true);
-    setProfileError(null);
-
-    const { error } = await supabase.storage
-      .from(PROFILE_BUCKET)
-      .upload(profilePath, croppedBlob, {
-        upsert: true,
-        cacheControl: "3600",
-        contentType: "image/png",
-      });
-
-    if (error) {
-      setProfileError(
-        error.message ||
-          t(
-            "config.account.profilePicture.uploadFailed",
-            "Failed to upload profile picture",
-          ),
-      );
-    } else {
-      // Mark as manual upload in metadata
-      await updateProfilePictureMetadata(user.id, {
-        source: "upload",
-        provider: null,
-      });
-      await refreshProfilePictureMetadata();
-      await refreshProfilePicture();
-    }
-
-    setProfileUploading(false);
-    setCropperOpen(false);
-    setCropperFile(null);
-  };
-
-  const handleProfileRemove = async () => {
-    if (!user || !profilePath) {
-      return;
-    }
-
-    setProfileUploading(true);
-    setProfileError(null);
-
-    const { error } = await supabase.storage
-      .from(PROFILE_BUCKET)
-      .remove([profilePath]);
-
-    if (error) {
-      setProfileError(
-        error.message ||
-          t(
-            "config.account.profilePicture.removeFailed",
-            "Failed to remove profile picture",
-          ),
-      );
-    } else {
-      // Clear metadata when removing picture
-      await updateProfilePictureMetadata(user.id, {
-        source: "upload",
-        provider: null,
-      });
-      await refreshProfilePictureMetadata();
-      await refreshProfilePicture();
-    }
-
-    setProfileUploading(false);
   };
 
   const handleUseCustomPicture = async () => {
@@ -295,7 +298,7 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
   };
 
   const handleDeleteAccount = async () => {
-    if (isAnonymous) return;
+    if (!canDeleteAccount) return;
     try {
       setIsDeletingAccount(true);
       await deleteCurrentAccount();
@@ -360,23 +363,20 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
             >
               {t("config.account.overview.title", "Account Settings")}
             </h3>
-            <p
-              style={{
-                margin: "0.25rem 0 0 0",
-                color: "var(--mantine-color-dimmed)",
-                fontSize: "0.875rem",
-              }}
-            >
-              {isAnonymous
-                ? t(
-                    "config.account.overview.guestDescription",
-                    "You are signed in as a guest. Consider upgrading your account below.",
-                  )
-                : t(
-                    "config.account.overview.manageAccountPreferences",
-                    "Manage your account preferences",
-                  )}
-            </p>
+            {isAnonymous && (
+              <p
+                style={{
+                  margin: "0.25rem 0 0 0",
+                  color: "var(--mantine-color-dimmed)",
+                  fontSize: "0.875rem",
+                }}
+              >
+                {t(
+                  "config.account.overview.guestDescription",
+                  "You are signed in as a guest. Consider upgrading your account below.",
+                )}
+              </p>
+            )}
             {user?.email && (
               <p
                 style={{
@@ -399,27 +399,30 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
       <Divider />
 
       <div>
-        <h3
-          style={{
-            margin: 0,
-            color: "var(--mantine-color-text)",
-            fontSize: "1rem",
-          }}
-        >
-          {t("config.account.profilePicture.title", "Profile picture")}
-        </h3>
-        <p
-          style={{
-            margin: "0.25rem 0 1rem 0",
-            color: "var(--mantine-color-dimmed)",
-            fontSize: "0.875rem",
-          }}
-        >
-          {t(
-            "config.account.profilePicture.description",
-            "Upload an image to personalize your account.",
-          )}
-        </p>
+        <Group gap="xs" mb="md">
+          <h3
+            style={{
+              margin: 0,
+              color: "var(--mantine-color-text)",
+              fontSize: "1rem",
+            }}
+          >
+            {t("config.account.profilePicture.title", "Profile picture")}
+          </h3>
+          <ToolInfoTooltip
+            label={
+              t(
+                "config.account.profilePicture.description",
+                "Upload an image to personalize your account.",
+              ) +
+              " " +
+              t(
+                "config.account.profilePicture.help",
+                "PNG, JPG, or WebP up to 2MB.",
+              )
+            }
+          />
+        </Group>
 
         {profileError && (
           <Alert color="red" mb="md">
@@ -462,7 +465,7 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
               <DSButton
                 variant="secondary"
                 onClick={handleUseCustomPicture}
-                disabled={profileUploading}
+                disabled={!profilePath || profileUploading}
               >
                 {t(
                   "config.account.profilePicture.useCustom",
@@ -490,25 +493,21 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
                 <FilePicker
                   onChange={handleProfileUpload}
                   accept="image/png,image/jpeg,image/webp"
-                  disabled={!user || profileUploading}
+                  disabled={!user || !profilePath || profileUploading}
                   loading={profileUploading}
                 >
                   {t("config.account.profilePicture.upload", "Upload")}
                 </FilePicker>
                 <DSButton
                   variant="secondary"
-                  onClick={handleProfileRemove}
-                  disabled={!profilePictureUrl || profileUploading}
+                  onClick={() => void changeProfilePicture(null)}
+                  disabled={
+                    !profilePictureUrl || !profilePath || profileUploading
+                  }
                 >
                   {t("config.account.profilePicture.remove", "Remove")}
                 </DSButton>
               </Group>
-              <Text size="xs" c="var(--mantine-color-dimmed)">
-                {t(
-                  "config.account.profilePicture.help",
-                  "PNG, JPG, or WebP up to 2MB.",
-                )}
-              </Text>
             </div>
           </Group>
         )}
@@ -521,7 +520,7 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
           setCropperOpen(false);
           setCropperFile(null);
         }}
-        onCropComplete={handleCropComplete}
+        onCropComplete={changeProfilePicture}
       />
 
       {isAnonymous && <Divider />}
@@ -652,8 +651,15 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
         </div>
       )}
 
-      {/* Delete Account Section */}
-      {!isAnonymous && (
+      {companyManaged && (
+        <Alert>
+          {t(
+            "companySso.accountManaged",
+            "Your company manages this account. Ask your team leader to remove your access; you cannot delete the account yourself.",
+          )}
+        </Alert>
+      )}
+      {canDeleteAccount && (
         <div
           style={{
             marginTop: "auto",
@@ -675,7 +681,7 @@ const Overview: React.FC<OverviewProps> = ({ onLogoutClick }) => {
 
       {/* Delete Account Confirmation Modal */}
       <Modal
-        opened={deleteModalOpen}
+        opened={deleteModalOpen && canDeleteAccount}
         onClose={closeDeleteModal}
         title={t(
           "config.account.overview.deleteAccountTitle",
