@@ -69,6 +69,7 @@ export default defineConfig({
       "@userback/widget",
       "@tauri-apps/api/mocks",
       "@tauri-apps/api/app",
+      "@embedpdf/engines/pdfium",
     ],
   },
   test: {
