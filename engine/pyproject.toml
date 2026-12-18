@@ -15,7 +15,7 @@ engine = [
     "opentelemetry-sdk>=1.45.2",
     "pgvector>=0.5.1",
     "posthog>=7.53.0",
-    "psycopg[binary,pool]>=3.3.6",
+    "psycopg[binary,pool]>=3.3.10",
     "pydantic>=2.14.3",
     # Explicit extras: the `pydantic-ai` meta-package pulls all 20 providers (~230MB).
     # No `voyageai` extra either; stirling.documents.voyage speaks its API directly.
