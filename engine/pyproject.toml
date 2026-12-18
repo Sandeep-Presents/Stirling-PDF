@@ -8,7 +8,7 @@ dependencies = []
 [dependency-groups]
 # Runtime dependencies for the AI document engine service.
 engine = [
-    "cryptography>=50.0.2",
+    "cryptography>=51.0.1",
     "fastapi>=0.162.2",
     # Imported directly by stirling.services.runtime; the model SDKs share this client library.
     "httpx2>=2.12.0",
@@ -59,7 +59,7 @@ tools = [
 ]
 # Release-signature verification dependencies.
 updater-signatures = [
-    "cryptography>=50.0.2",
+    "cryptography>=51.0.1",
 ]
 # Pinned repository-wide pre-commit tooling.
 pre-commit = [
