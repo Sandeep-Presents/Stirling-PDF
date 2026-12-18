@@ -19,7 +19,7 @@ engine = [
     "pydantic>=2.14.3",
     # Explicit extras: the `pydantic-ai` meta-package pulls all 20 providers (~230MB).
     # No `voyageai` extra either; stirling.documents.voyage speaks its API directly.
-    "pydantic-ai-slim[anthropic,openai]>=2.77.0,<3.0.0",
+    "pydantic-ai-slim[anthropic,openai]>=2.80.0,<3.0.0",
     "pydantic-settings>=2.16.3",
     "python-dotenv>=1.2.4",
     # Lets the image's init script read aiEngine.enabled from settings.yml before starting us.
